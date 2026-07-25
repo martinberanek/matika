@@ -13,7 +13,7 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0', 'confirm
 
 function keyLabel(key: string): string {
   if (key === 'back') return '⌫';
-  if (key === 'confirm') return 'OK';
+  if (key === 'confirm') return '↵';
   return key;
 }
 
