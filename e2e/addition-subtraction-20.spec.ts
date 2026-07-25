@@ -100,22 +100,22 @@ test('a second wrong answer offers a decomposition hint, or keeps retrying witho
   await typeNumber(page, wrongValue); // 2nd wrong attempt
 
   if (decomposition.crosses) {
-    await expect(page.locator('[data-blank-id]')).toHaveCount(2);
+    await expect(page.locator('[data-blank-id]')).toHaveCount(3);
 
     const [correctFirst, correctSecond] = decomposition.parts;
     const wrongFirst = correctFirst === 0 ? correctFirst + 1 : correctFirst - 1;
 
-    // An invalid split is rejected without revealing the correct one.
+    // An invalid split freezes with the entered values shown in red, without
+    // revealing the correct one, until the child taps "Opravit" to retry.
     await typeNumber(page, wrongFirst);
     await typeNumber(page, 0);
     await expect(page.locator('#feedback')).toHaveText('Zkus rozklad znovu.');
-    await expect(page.locator('[data-blank-id]')).toHaveCount(2);
+    await expect(page.locator('button[data-key]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Opravit' }).click();
 
-    // The correct split unlocks the final, easier equation.
+    // The correct split unlocks the final blank for the easier equation.
     await typeNumber(page, correctFirst);
     await typeNumber(page, correctSecond);
-    await expect(page.locator('[data-blank-id]')).toHaveCount(1);
-
     await typeNumber(page, problem.answer);
     await expect(page.locator('#feedback')).toHaveText('Správně!');
   } else {

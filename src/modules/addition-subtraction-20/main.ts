@@ -92,70 +92,66 @@ function handleMainAnswer(value: number): void {
   }
 }
 
+function tokensToText(tokens: Token[]): string {
+  return tokens
+    .map((token) => (token.type === 'value' ? String(token.value) : token.type === 'op' ? token.value : '?'))
+    .join(' ');
+}
+
 function mountDecompositionEquation(): void {
   if (!activeDecomposition) return;
   equationHandle?.destroy();
   equationContainerEl.innerHTML = '';
 
-  const tokens: Token[] = [
-    { type: 'blank', id: 'first' },
-    { type: 'op', value: '+' },
-    { type: 'blank', id: 'second' },
-    { type: 'op', value: '=' },
-    { type: 'value', value: activeDecomposition.whole },
-  ];
-  equationHandle = mountEquation(equationContainerEl, tokens, {
-    onComplete: handleDecompositionAnswer,
-  });
-}
+  const contextEl = document.createElement('div');
+  contextEl.className = 'mb-2 text-center';
+  contextEl.innerHTML = `
+    <p class="text-lg text-slate-500">${tokensToText(currentProblem.tokens)}</p>
+    <p class="text-xl font-semibold text-slate-700">Rozlož ${activeDecomposition.whole}</p>
+  `;
+  equationContainerEl.appendChild(contextEl);
 
-function handleDecompositionAnswer(values: Record<string, number>): void {
-  if (!activeDecomposition) return;
-
-  const isValidSplit =
-    values.first === activeDecomposition.parts[0] &&
-    values.first + values.second === activeDecomposition.whole;
-
-  if (!isValidSplit) {
-    wrongAttempts += 1;
-    showFeedback(feedbackEl, false, 'Zkus rozklad znovu.');
-    mountDecompositionEquation();
-    return;
-  }
-
-  mountFinalDecomposedEquation();
-}
-
-function mountFinalDecomposedEquation(): void {
-  if (!activeDecomposition) return;
   const fact = getSolvingFact(currentProblem);
-  const [first, second] = activeDecomposition.parts;
-
-  equationHandle?.destroy();
-  equationContainerEl.innerHTML = '';
-
   const tokens: Token[] = [
     { type: 'value', value: fact.x },
     { type: 'op', value: fact.op },
-    { type: 'value', value: first },
+    { type: 'blank', id: 'first' },
     { type: 'op', value: fact.op },
-    { type: 'value', value: second },
+    { type: 'blank', id: 'second' },
     { type: 'op', value: '=' },
     { type: 'blank', id: 'finalResult' },
   ];
   equationHandle = mountEquation(equationContainerEl, tokens, {
-    onComplete: (values) => handleFinalDecomposedAnswer(values.finalResult),
+    validate: validateDecompositionStep,
+    onComplete: onProblemSolved,
   });
 }
 
-function handleFinalDecomposedAnswer(value: number): void {
-  if (value === currentProblem.answer) {
-    onProblemSolved();
-    return;
+function validateDecompositionStep(
+  values: Record<string, number>,
+  blankId: string,
+  isLast: boolean,
+): string[] {
+  if (!activeDecomposition) return [];
+
+  if (blankId === 'second') {
+    const isValidSplit =
+      values.first === activeDecomposition.parts[0] &&
+      values.first + values.second === activeDecomposition.whole;
+    if (!isValidSplit) {
+      wrongAttempts += 1;
+      showFeedback(feedbackEl, false, 'Zkus rozklad znovu.');
+      return ['first', 'second'];
+    }
   }
-  wrongAttempts += 1;
-  showFeedback(feedbackEl, false);
-  mountFinalDecomposedEquation();
+
+  if (isLast && values.finalResult !== currentProblem.answer) {
+    wrongAttempts += 1;
+    showFeedback(feedbackEl, false);
+    return ['finalResult'];
+  }
+
+  return [];
 }
 
 function onProblemSolved(): void {

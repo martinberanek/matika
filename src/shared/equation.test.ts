@@ -73,6 +73,50 @@ describe('mountEquation', () => {
     expect(onComplete).toHaveBeenCalledWith({ first: 6, second: 1 });
   });
 
+  it('freezes with errored blanks in red and waits for the retry button', () => {
+    const tokens: Token[] = [
+      { type: 'blank', id: 'first' },
+      { type: 'op', value: '+' },
+      { type: 'blank', id: 'second' },
+      { type: 'op', value: '=' },
+      { type: 'value', value: 7 },
+    ];
+    const onComplete = vi.fn();
+    const validate = vi.fn((values: Record<string, number>) =>
+      values.first + values.second === 7 ? [] : ['first', 'second'],
+    );
+    mountEquation(container, tokens, { onComplete, validate });
+
+    press(container, '5');
+    press(container, 'confirm');
+    press(container, '5');
+    press(container, 'confirm');
+
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-blank-id="first"]')?.className).toContain('border-red-500');
+    expect(container.querySelector('[data-blank-id="second"]')?.className).toContain('border-red-500');
+    expect(container.querySelector('button[data-key]')?.closest('.hidden')).not.toBeNull();
+
+    const retryButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Opravit',
+    );
+    expect(retryButton).toBeDefined();
+    expect(retryButton?.closest('.hidden')).toBeNull();
+    retryButton?.click();
+
+    expect(container.querySelector('[data-blank-id="first"]')?.textContent).toBe('?');
+    expect(container.querySelector('[data-blank-id="first"]')?.className).not.toContain('border-red-500');
+    expect(container.querySelector('button[data-key]')?.closest('.hidden')).toBeNull();
+    expect(retryButton?.closest('.hidden')).not.toBeNull();
+
+    press(container, '3');
+    press(container, 'confirm');
+    press(container, '4');
+    press(container, 'confirm');
+
+    expect(onComplete).toHaveBeenCalledWith({ first: 3, second: 4 });
+  });
+
   it('destroy empties the container', () => {
     const tokens: Token[] = [
       { type: 'value', value: 1 },
