@@ -1,5 +1,7 @@
 export interface KeypadOptions {
   onConfirm: (value: number) => void;
+  /** Fires with the current partial digit string after every digit, backspace, and reset. */
+  onChange?: (value: string) => void;
   maxDigits?: number;
 }
 
@@ -22,11 +24,6 @@ export function mountKeypad(container: HTMLElement, options: KeypadOptions): Key
   const maxDigits = options.maxDigits ?? 2;
   let value = '';
 
-  const displayEl = document.createElement('div');
-  displayEl.dataset.role = 'display';
-  displayEl.className =
-    'mb-3 flex h-14 items-center justify-center rounded-xl bg-white text-3xl font-bold shadow-inner';
-
   const gridEl = document.createElement('div');
   gridEl.dataset.role = 'keys';
   gridEl.className = 'grid grid-cols-3 gap-2';
@@ -42,12 +39,7 @@ export function mountKeypad(container: HTMLElement, options: KeypadOptions): Key
     gridEl.appendChild(button);
   }
 
-  container.appendChild(displayEl);
   container.appendChild(gridEl);
-
-  function render(): void {
-    displayEl.textContent = value === '' ? ' ' : value;
-  }
 
   function handleClick(event: Event): void {
     const target = event.target;
@@ -58,7 +50,7 @@ export function mountKeypad(container: HTMLElement, options: KeypadOptions): Key
 
     if (key === 'back') {
       value = value.slice(0, -1);
-      render();
+      options.onChange?.(value);
     } else if (key === 'confirm') {
       if (value !== '') {
         options.onConfirm(Number(value));
@@ -66,18 +58,17 @@ export function mountKeypad(container: HTMLElement, options: KeypadOptions): Key
     } else if (key !== undefined) {
       if (value.length < maxDigits) {
         value += key;
-        render();
+        options.onChange?.(value);
       }
     }
   }
 
   gridEl.addEventListener('click', handleClick);
-  render();
 
   return {
     reset(): void {
       value = '';
-      render();
+      options.onChange?.(value);
     },
     getValue(): string {
       return value;

@@ -84,4 +84,24 @@ describe('getDecomposition', () => {
   it('does not decompose when x is 10 or less for subtraction', () => {
     expect(getDecomposition({ x: 9, y: 4, op: '-' })).toEqual({ crosses: false });
   });
+
+  it('peels off ten first when the subtrahend is 10 or more (19 - 12)', () => {
+    expect(getDecomposition({ x: 19, y: 12, op: '-' })).toEqual({
+      crosses: true,
+      whole: 12,
+      parts: [10, 2],
+    });
+  });
+
+  it('peels off ten first for another subtrahend of 10 or more (20 - 11)', () => {
+    expect(getDecomposition({ x: 20, y: 11, op: '-' })).toEqual({
+      crosses: true,
+      whole: 11,
+      parts: [10, 1],
+    });
+  });
+
+  it('does not decompose when the subtrahend is exactly ten (15 - 10)', () => {
+    expect(getDecomposition({ x: 15, y: 10, op: '-' })).toEqual({ crosses: false });
+  });
 });

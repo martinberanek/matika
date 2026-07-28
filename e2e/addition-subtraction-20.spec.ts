@@ -61,87 +61,131 @@ function aWrongAnswerFor(answer: number): number {
   return answer === 0 ? 1 : 0;
 }
 
-test('answers correctly on the first try and moves to the next problem', async ({ page }) => {
+/** Reloads the module until the generated problem satisfies `predicate` (bounded to avoid infinite loops). */
+async function findProblem(
+  page: Page,
+  predicate: (problem: Problem) => boolean,
+): Promise<{ parsed: ParsedEquation; problem: Problem }> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await page.goto('modules/addition-subtraction-20/index.html');
+    const parsed = await readMainEquation(page);
+    const problem = toProblem(parsed);
+    if (predicate(problem)) return { parsed, problem };
+  }
+  throw new Error('Could not find a matching problem after many attempts');
+}
+
+test('answers correctly on the first try and requires tapping "Další" to move on', async ({ page }) => {
   await page.goto('modules/addition-subtraction-20/index.html');
 
   const problem = toProblem(await readMainEquation(page));
   await typeNumber(page, problem.answer);
 
   await expect(page.locator('#feedback')).toHaveText('Správně!');
-  // After the short delay, a freshly-mounted equation shows "?" again.
-  await expect(page.locator('[data-blank-id]').first()).toHaveText('?', { timeout: 2000 });
+  await expect(page.locator(`[data-blank-id="${problem.unknownSlot}"]`)).toHaveClass(/border-green-500/);
+
+  await page.getByRole('button', { name: 'Další' }).click();
+  await expect(page.locator('[data-blank-id]').first()).toHaveText('?');
 });
 
-test('one wrong answer prompts a retry on the same problem without revealing it', async ({
+test('a wrong answer on a non-crossing fact freezes red and requires "Opravit" before retrying, without revealing it', async ({
   page,
 }) => {
-  await page.goto('modules/addition-subtraction-20/index.html');
-
-  const parsed = await readMainEquation(page);
-  const problem = toProblem(parsed);
+  const { parsed, problem } = await findProblem(page, (p) => !getDecomposition(getSolvingFact(p)).crosses);
 
   await typeNumber(page, aWrongAnswerFor(problem.answer));
 
   await expect(page.locator('#feedback')).toHaveText('Zkus to znovu.');
+  await expect(page.locator(`[data-blank-id="${problem.unknownSlot}"]`)).toHaveClass(/border-red-500/);
+  await expect(page.locator('button[data-key]')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Opravit' }).click();
+
   expect(await readMainEquation(page)).toEqual(parsed);
+
+  await typeNumber(page, problem.answer);
+  await expect(page.locator('#feedback')).toHaveText('Správně!');
 });
 
-test('a second wrong answer offers a decomposition hint, or keeps retrying without ever revealing the answer', async ({
+test('a wrong answer on a crossing fact offers a decomposition immediately, with error, warning, and success paths', async ({
   page,
 }) => {
-  await page.goto('modules/addition-subtraction-20/index.html');
-
-  const parsed = await readMainEquation(page);
-  const problem = toProblem(parsed);
+  const { problem } = await findProblem(page, (p) => {
+    const decomposition = getDecomposition(getSolvingFact(p));
+    return decomposition.crosses && decomposition.whole >= 3;
+  });
   const decomposition = getDecomposition(getSolvingFact(problem));
-  const wrongValue = aWrongAnswerFor(problem.answer);
+  if (!decomposition.crosses) throw new Error('expected a crossing decomposition');
+  const [correctFirst, correctSecond] = decomposition.parts;
+  const whole = decomposition.whole;
 
-  await typeNumber(page, wrongValue); // 1st wrong attempt
-  await typeNumber(page, wrongValue); // 2nd wrong attempt
+  await typeNumber(page, aWrongAnswerFor(problem.answer));
 
-  if (decomposition.crosses) {
-    await expect(page.locator('[data-blank-id]')).toHaveCount(3);
+  // Decomposition appears immediately after the first wrong attempt (not the second).
+  await expect(page.locator('[data-blank-id]')).toHaveCount(3);
 
-    const [correctFirst, correctSecond] = decomposition.parts;
-    const wrongFirst = correctFirst === 0 ? correctFirst + 1 : correctFirst - 1;
+  // An invalid split (doesn't even sum correctly) freezes red without revealing anything.
+  const invalidFirst = correctFirst >= whole - 1 ? correctFirst - 1 : correctFirst + 1;
+  await typeNumber(page, invalidFirst);
+  await typeNumber(page, 0);
+  await expect(page.locator('#feedback')).toHaveText('Zkus rozklad znovu.');
+  await expect(page.locator(`[data-blank-id="first"]`)).toHaveClass(/border-red-500/);
+  await expect(page.locator('button[data-key]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Opravit' }).click();
 
-    // An invalid split freezes with the entered values shown in red, without
-    // revealing the correct one, until the child taps "Opravit" to retry.
-    await typeNumber(page, wrongFirst);
-    await typeNumber(page, 0);
-    await expect(page.locator('#feedback')).toHaveText('Zkus rozklad znovu.');
-    await expect(page.locator('button[data-key]')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Opravit' }).click();
+  // A valid but unhelpful split (sums correctly, doesn't land on ten) warns but doesn't block progress.
+  const altFirst = correctFirst <= 1 ? correctFirst + 1 : correctFirst - 1;
+  const altSecond = whole - altFirst;
+  await typeNumber(page, altFirst);
+  await typeNumber(page, altSecond);
+  await expect(page.locator('#feedback')).toHaveText('Rozklad je správný, ale moc nepomohl.');
+  await expect(page.locator('[data-blank-id="first"]')).toHaveClass(/border-amber-500/);
+  await expect(page.locator('[data-blank-id="second"]')).toHaveClass(/border-amber-500/);
+  await expect(page.locator('button[data-key="confirm"]')).toBeVisible();
 
-    // The correct split unlocks the final blank for the easier equation.
-    await typeNumber(page, correctFirst);
-    await typeNumber(page, correctSecond);
-    await typeNumber(page, problem.answer);
-    await expect(page.locator('#feedback')).toHaveText('Správně!');
-  } else {
-    await expect(page.locator('#feedback')).toHaveText('Zkus to znovu.');
-    await expect(page.locator('[data-blank-id]')).toHaveCount(1);
-    expect(await readMainEquation(page)).toEqual(parsed);
+  // The final result still needs to be computed correctly to finish.
+  await typeNumber(page, problem.answer);
+  await expect(page.locator('#feedback')).toHaveText('Správně!');
+  await expect(page.locator('[data-blank-id="finalResult"]')).toHaveClass(/border-green-500/);
 
-    await typeNumber(page, problem.answer);
-    await expect(page.locator('#feedback')).toHaveText('Správně!');
-  }
+  await page.getByRole('button', { name: 'Další' }).click();
+  await expect(page.locator('[data-blank-id]').first()).toHaveText('?');
+  // Silence unused-variable lint for a part not needed once split above is derived from correctFirst.
+  void correctSecond;
 });
 
-test('completing a round shows a rating summary, can be replayed, and records progress', async ({
+test('the decomposition equation offers a persistent reset control that clears entry before any error', async ({
   page,
 }) => {
+  const { problem } = await findProblem(page, (p) => getDecomposition(getSolvingFact(p)).crosses);
+
+  await typeNumber(page, aWrongAnswerFor(problem.answer));
+  await expect(page.locator('[data-blank-id]')).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Začít rozklad znovu' }).click();
+  await expect(page.locator('[data-blank-id="first"]')).toHaveText('?');
+
+  await typeNumber(page, 1);
+  await expect(page.locator('[data-blank-id="first"]')).toHaveText('1');
+
+  await page.getByRole('button', { name: 'Začít rozklad znovu' }).click();
+  await expect(page.locator('[data-blank-id="first"]')).toHaveText('?');
+  await expect(page.locator('[data-blank-id="second"]')).toHaveText('?');
+});
+
+test('completing a round shows a rating summary, can be replayed, and records progress', async ({ page }) => {
   await page.goto('modules/addition-subtraction-20/index.html');
 
   for (let i = 0; i < 10; i++) {
     const problem = toProblem(await readMainEquation(page));
     await typeNumber(page, problem.answer);
     await expect(page.locator('#feedback')).toHaveText('Správně!');
+    await page.getByRole('button', { name: 'Další' }).click();
     // Every round but the last transitions to a fresh "?" equation; wait for
     // it before parsing again so the next iteration doesn't read stale DOM
     // from the just-answered problem.
     if (i < 9) {
-      await expect(page.locator('[data-blank-id]').first()).toHaveText('?', { timeout: 2000 });
+      await expect(page.locator('[data-blank-id]').first()).toHaveText('?');
     }
   }
 
